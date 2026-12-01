@@ -265,7 +265,7 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     // misread as an abandoned tab; the polling endpoint refreshes it every ~2.5s thereafter.
     context
         .getAuthenticationSession()
-        .setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTime()));
+        .setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTimeSeconds()));
 
     // Pass tabId, sessionId and polling URL to template for JavaScript polling
     String tabId = context.getAuthenticationSession().getTabId();

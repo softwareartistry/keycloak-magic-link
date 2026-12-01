@@ -108,10 +108,10 @@ public final class EmailDispatch {
    */
   public static int countdownRemaining(
       AuthenticationSessionModel authSession, int cooldownSeconds) {
-    int now = Time.currentTime();
+    long now = Time.currentTimeSeconds();
     String started = authSession.getAuthNote(COUNTDOWN_STARTED_NOTE);
     if (started == null) {
-      authSession.setAuthNote(COUNTDOWN_STARTED_NOTE, Integer.toString(now));
+      authSession.setAuthNote(COUNTDOWN_STARTED_NOTE, Long.toString(now));
       return cooldownSeconds;
     }
     return remainingSeconds(started, now, cooldownSeconds);
@@ -122,11 +122,10 @@ public final class EmailDispatch {
     authSession.removeAuthNote(COUNTDOWN_STARTED_NOTE);
   }
 
-  static int remainingSeconds(String startedAt, int now, int cooldownSeconds) {
+  static int remainingSeconds(String startedAt, long now, int cooldownSeconds) {
     try {
       // clamped, so a clock that moved backwards never stretches the countdown past the cooldown
-      return Math.clamp(
-          cooldownSeconds - ((long) now - Integer.parseInt(startedAt)), 0, cooldownSeconds);
+      return Math.clamp(cooldownSeconds - (now - Long.parseLong(startedAt)), 0, cooldownSeconds);
     } catch (NumberFormatException e) {
       return cooldownSeconds;
     }

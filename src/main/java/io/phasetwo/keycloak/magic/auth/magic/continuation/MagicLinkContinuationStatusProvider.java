@@ -70,7 +70,7 @@ public class MagicLinkContinuationStatusProvider implements RealmResourceProvide
 
     // heartbeat: record that the polling (original) tab is still alive, so the link handler can
     // distinguish an active tab from an abandoned one before confirming the login.
-    authSession.setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTime()));
+    authSession.setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTimeSeconds()));
 
     String note = authSession.getAuthNote(AUTH_NOTE_STATE);
     String sessionConfirmed = authSession.getAuthNote("SESSION_CONFIRMED");

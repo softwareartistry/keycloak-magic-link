@@ -87,7 +87,8 @@ public class MagicLinkContinuationLinkActionTokenHandler
         Cookie cookie =
             session
                 .getContext()
-                .getRequestHeaders()
+                .getHttpRequest()
+                .getHttpHeaders()
                 .getCookies()
                 .get(MagicLinkConstants.AUTH_SESSION_ID);
 
@@ -155,7 +156,7 @@ public class MagicLinkContinuationLinkActionTokenHandler
       return false;
     }
     try {
-      long ageSeconds = Time.currentTime() - Long.parseLong(lastPolled);
+      long ageSeconds = Time.currentTimeSeconds() - Long.parseLong(lastPolled);
       return ageSeconds <= MLC_LIVENESS_THRESHOLD_SECONDS;
     } catch (NumberFormatException e) {
       return false;

@@ -196,6 +196,22 @@ When the period is exceeded the authentication flow will reset.
 
 ![Magic Link continuation expired](docs/assets/magic-link-continuation-expiration.png)
 
+### Approval page
+
+Opening the emailed link does not sign anyone in. It opens an approval page (`email-approval.ftl`) showing who asked to sign in, with **Approve** and **Decline** buttons:
+
+- the application (client name, or client id when it has no name);
+- browser and operating system, parsed from the `User-Agent` of the request that asked for the link;
+- location, from Cloudflare's `CF-IPCity`, `CF-Region` and `CF-IPCountry` headers. Only the parts present are shown, and the line is left out when none are (no Cloudflare in front, or its visitor location headers turned off);
+- IP address, as Keycloak sees it (correct only when its proxy-headers setting matches your proxies);
+- the time of the request, in the viewer's time zone.
+
+Browser, operating system and location describe the browser that asked for the link, so an attacker can fake the browser details; IP and location are only trustworthy when Keycloak can be reached only through Cloudflare.
+
+Approve and Decline post to `realms/{realm}/magic-link-continuation/{sessionId}/{tabId}/decision` with a single-use key stored when the page was shown. A decision is accepted once, only while the login is still pending and its original tab still open. Approve continues the login in the waiting tab and shows `email-confirmation.ftl`, as clicking the link used to. Decline stops the login: the waiting tab shows "This sign-in request was declined", and a `LOGIN_ERROR` event with error `magic_link_declined` is recorded.
+
+Opening the link changes nothing, so email link scanners (Microsoft Defender Safe Links, Mimecast, Proofpoint), which open every link in an incoming email, can no longer approve a login. Opening the link still marks the user's email as verified, as before. A custom theme that overrides the continuation templates needs an `email-approval.ftl`, and its waiting page needs to handle the `declined` polling state.
+
 ### Customization
 
 `MagicLinkContinuationAuthenticator` is `final` and does **not** participate in the `MagicLinkCustomizationSpi`. Its cross-device polling flow is self-contained: email sending and user validation are fixed to the built-in behaviour. To change that behaviour, implement a new `Authenticator` (extending `UsernamePasswordForm`) and register it with its own `AuthenticatorFactory` — not by subclassing any continuation class.

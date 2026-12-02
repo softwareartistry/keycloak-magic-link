@@ -56,6 +56,11 @@
                 statusEl.textContent = "${msg("magicLinkContinuationRedirecting")!"Redirecting..."}";
                 window.location.href = loginActionUrl;
                 return;
+              case "declined":
+                stopped = true;
+                statusEl.textContent = "${msg("magicLinkContinuationDeclined")}";
+                expEl.textContent = "";
+                return;
               case "expired":
                 stopped = true;
                 statusEl.textContent = "${msg("magicLinkContinuationExpired")!"Your link has expired. Please request a new one."}";

@@ -4,6 +4,7 @@ import static io.phasetwo.keycloak.magic.MagicLink.CREATE_NONEXISTENT_USER_CONFI
 import static io.phasetwo.keycloak.magic.MagicLink.MAGIC_LINK;
 import static io.phasetwo.keycloak.magic.auth.util.Authenticators.is;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.AUTH_SESSION_EXP;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_APPROVAL_KEY;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_LAST_POLLED;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_STATE;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.SESSION_CONFIRMED;
@@ -131,6 +132,7 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     authSession.removeAuthNote(SESSION_CONFIRMED);
     authSession.removeAuthNote(MLC_STATE);
     authSession.removeAuthNote(MLC_LAST_POLLED);
+    authSession.removeAuthNote(MLC_APPROVAL_KEY);
     authSession.removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
   }
 
@@ -266,6 +268,10 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     context
         .getAuthenticationSession()
         .setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTimeSeconds()));
+    // A new request invalidates any approval page opened for an earlier one.
+    context.getAuthenticationSession().removeAuthNote(MLC_APPROVAL_KEY);
+    MagicLinkContinuationApproval.captureRequest(
+        context.getSession(), context.getAuthenticationSession());
 
     // Pass tabId, sessionId and polling URL to template for JavaScript polling
     String tabId = context.getAuthenticationSession().getTabId();

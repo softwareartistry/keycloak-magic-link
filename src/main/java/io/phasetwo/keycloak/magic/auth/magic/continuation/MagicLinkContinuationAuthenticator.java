@@ -4,12 +4,15 @@ import static io.phasetwo.keycloak.magic.MagicLink.CREATE_NONEXISTENT_USER_CONFI
 import static io.phasetwo.keycloak.magic.MagicLink.MAGIC_LINK;
 import static io.phasetwo.keycloak.magic.auth.util.Authenticators.is;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.AUTH_SESSION_EXP;
-import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_APPROVAL_KEY;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_CODE;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_CODE_ATTEMPTS;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_CODE_MAX_ATTEMPTS;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_LAST_POLLED;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_STATE;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.SESSION_CONFIRMED;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.SESSION_EXPIRATION;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.SESSION_INITIATED;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.STATE_CONFIRMED;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.STATE_EXPIRED;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.STATE_PENDING;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.TIMEOUT;
@@ -17,8 +20,11 @@ import static org.keycloak.services.validation.Validation.FIELD_USERNAME;
 
 import io.phasetwo.keycloak.magic.MagicLink;
 import io.phasetwo.keycloak.magic.auth.util.EmailDispatch;
+import io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.ZonedDateTime;
 import java.util.Map;
 import lombok.extern.jbosslog.JBossLog;
@@ -27,6 +33,7 @@ import org.keycloak.authentication.AuthenticationFlowError;
 import org.keycloak.authentication.authenticators.browser.AbstractUsernameFormAuthenticator;
 import org.keycloak.authentication.authenticators.browser.UsernamePasswordForm;
 import org.keycloak.common.util.Time;
+import org.keycloak.events.Details;
 import org.keycloak.events.Errors;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.events.EventType;
@@ -39,6 +46,9 @@ import org.keycloak.utils.StringUtil;
 
 @JBossLog
 public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
+
+  /** Form field the waiting page posts the sign-in code in. */
+  private static final String FIELD_CODE = "code";
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
@@ -60,16 +70,7 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     String attemptedUsername = MagicLink.getAttemptedUsername(context);
     String sessionConfirmed = context.getAuthenticationSession().getAuthNote(SESSION_CONFIRMED);
     if (StringUtil.isNotBlank(sessionConfirmed)) {
-      UserModel user;
-      if (MagicLink.isValidEmail(attemptedUsername)) {
-        user = context.getSession().users().getUserByEmail(context.getRealm(), attemptedUsername);
-      } else {
-        user =
-            context.getSession().users().getUserByUsername(context.getRealm(), attemptedUsername);
-      }
-      context.setUser(user);
-      context.getAuthenticationSession().setAuthenticatedUser(user);
-      context.success();
+      completeLogin(context);
     } else if (attemptedUsername == null) {
       super.authenticate(context);
     } else {
@@ -80,28 +81,7 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
             attemptedUsername);
         action(context);
       } else {
-        // Pass tabId, sessionId and polling URL to template for JavaScript polling
-        String tabId = context.getAuthenticationSession().getTabId();
-        String sessionId = context.getAuthenticationSession().getParentSession().getId();
-        String baseUri = context.getUriInfo().getBaseUri().toString();
-        if (!baseUri.endsWith("/")) {
-          baseUri += "/";
-        }
-        String pollingUrl =
-            baseUri
-                + "realms/"
-                + context.getRealm().getName()
-                + "/magic-link-continuation/"
-                + sessionId
-                + "/"
-                + tabId
-                + "/status";
-        context.challenge(
-            context
-                .form()
-                .setAttribute("tabId", tabId)
-                .setAttribute("pollingUrl", pollingUrl)
-                .createForm("view-email-continuation.ftl"));
+        challengeWaiting(context, null);
       }
     }
   }
@@ -132,7 +112,8 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     authSession.removeAuthNote(SESSION_CONFIRMED);
     authSession.removeAuthNote(MLC_STATE);
     authSession.removeAuthNote(MLC_LAST_POLLED);
-    authSession.removeAuthNote(MLC_APPROVAL_KEY);
+    authSession.removeAuthNote(MLC_CODE);
+    authSession.removeAuthNote(MLC_CODE_ATTEMPTS);
     authSession.removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
   }
 
@@ -144,21 +125,19 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     String sessionConfirmed = context.getAuthenticationSession().getAuthNote(SESSION_CONFIRMED);
     if (StringUtil.isNotBlank(sessionConfirmed)) {
       log.debugf("[MLC] Session already confirmed in action(), completing authentication");
-      String attemptedUsername = MagicLink.getAttemptedUsername(context);
-      UserModel user;
-      if (MagicLink.isValidEmail(attemptedUsername)) {
-        user = context.getSession().users().getUserByEmail(context.getRealm(), attemptedUsername);
-      } else {
-        user =
-            context.getSession().users().getUserByUsername(context.getRealm(), attemptedUsername);
-      }
-      context.setUser(user);
-      context.getAuthenticationSession().setAuthenticatedUser(user);
-      context.success();
+      completeLogin(context);
       return;
     }
 
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
+    // Only the waiting page posts a code. Checking SESSION_INITIATED keeps a "code" field from an
+    // earlier form in the flow out of here, where it would loop back through authenticate().
+    if (formData.containsKey(FIELD_CODE)
+        && StringUtil.isNotBlank(
+            context.getAuthenticationSession().getAuthNote(SESSION_INITIATED))) {
+      verifyCode(context, formData.getFirst(FIELD_CODE));
+      return;
+    }
 
     String email = MagicLink.trimToNull(formData.getFirst(AuthenticationManager.FORM_USERNAME));
     // check for empty email
@@ -268,12 +247,68 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
     context
         .getAuthenticationSession()
         .setAuthNote(MLC_LAST_POLLED, String.valueOf(Time.currentTimeSeconds()));
-    // A new request invalidates any approval page opened for an earlier one.
-    context.getAuthenticationSession().removeAuthNote(MLC_APPROVAL_KEY);
+    // A new request invalidates the code shown for an earlier one.
+    context.getAuthenticationSession().removeAuthNote(MLC_CODE);
+    context.getAuthenticationSession().removeAuthNote(MLC_CODE_ATTEMPTS);
     MagicLinkContinuationApproval.captureRequest(
         context.getSession(), context.getAuthenticationSession());
 
-    // Pass tabId, sessionId and polling URL to template for JavaScript polling
+    challengeWaiting(context, null);
+  }
+
+  /**
+   * The code typed on the waiting page must match the one the link showed. Each login allows {@link
+   * MagicLinkConstants#MLC_CODE_MAX_ATTEMPTS} wrong codes, then starts over.
+   */
+  private void verifyCode(AuthenticationFlowContext context, String typed) {
+    var authSession = context.getAuthenticationSession();
+    if (sessionExpired(context) || !STATE_PENDING.equals(authSession.getAuthNote(MLC_STATE))) {
+      authenticate(context); // expired page, or a fresh start
+      return;
+    }
+    String expected = authSession.getAuthNote(MLC_CODE);
+    String code = typed == null ? "" : typed.replaceAll("\\s", "");
+    if (expected != null
+        && MessageDigest.isEqual(
+            expected.getBytes(StandardCharsets.UTF_8), code.getBytes(StandardCharsets.UTF_8))) {
+      log.debugf("[MLC] Sign-in code accepted for tabId: %s", authSession.getTabId());
+      authSession.removeAuthNote(MLC_CODE);
+      authSession.removeAuthNote(MLC_CODE_ATTEMPTS);
+      authSession.setAuthNote(SESSION_CONFIRMED, "true");
+      authSession.setAuthNote(MLC_STATE, STATE_CONFIRMED);
+      completeLogin(context);
+      return;
+    }
+
+    context
+        .getEvent()
+        .detail(Details.USERNAME, MagicLink.getAttemptedUsername(context))
+        .error(Errors.INVALID_CODE);
+    int attempts = parseIntOrZero(authSession.getAuthNote(MLC_CODE_ATTEMPTS)) + 1;
+    if (attempts >= MLC_CODE_MAX_ATTEMPTS) {
+      resetContinuationState(context);
+      context.forceChallenge(challenge(context, "magicLinkCodeTooManyAttempts", FIELD_USERNAME));
+      return;
+    }
+    authSession.setAuthNote(MLC_CODE_ATTEMPTS, String.valueOf(attempts));
+    challengeWaiting(context, "magicLinkCodeInvalid");
+  }
+
+  private void completeLogin(AuthenticationFlowContext context) {
+    String attemptedUsername = MagicLink.getAttemptedUsername(context);
+    UserModel user;
+    if (MagicLink.isValidEmail(attemptedUsername)) {
+      user = context.getSession().users().getUserByEmail(context.getRealm(), attemptedUsername);
+    } else {
+      user = context.getSession().users().getUserByUsername(context.getRealm(), attemptedUsername);
+    }
+    context.setUser(user);
+    context.getAuthenticationSession().setAuthenticatedUser(user);
+    context.success();
+  }
+
+  /** The waiting page: polls for expiry and takes the code; codeError is a message key or null. */
+  private void challengeWaiting(AuthenticationFlowContext context, String codeError) {
     String tabId = context.getAuthenticationSession().getTabId();
     String sessionId = context.getAuthenticationSession().getParentSession().getId();
     String baseUri = context.getUriInfo().getBaseUri().toString();
@@ -289,12 +324,20 @@ public class MagicLinkContinuationAuthenticator extends UsernamePasswordForm {
             + "/"
             + tabId
             + "/status";
-    context.challenge(
-        context
-            .form()
-            .setAttribute("tabId", tabId)
-            .setAttribute("pollingUrl", pollingUrl)
-            .createForm("view-email-continuation.ftl"));
+    LoginFormsProvider form =
+        context.form().setAttribute("tabId", tabId).setAttribute("pollingUrl", pollingUrl);
+    if (codeError != null) {
+      form.setAttribute("codeError", codeError);
+    }
+    context.challenge(form.createForm("view-email-continuation.ftl"));
+  }
+
+  private static int parseIntOrZero(String value) {
+    try {
+      return value == null ? 0 : Integer.parseInt(value);
+    } catch (NumberFormatException e) {
+      return 0;
+    }
   }
 
   private boolean isForceCreate(AuthenticationFlowContext context, boolean defaultValue) {

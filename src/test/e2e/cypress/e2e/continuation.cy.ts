@@ -32,7 +32,7 @@ describe('Magic link continuation waiting page', () => {
     }
 });
 
-describe('Magic link continuation approval page', () => {
+describe('Magic link continuation sign-in code', () => {
     const email = 'testuser@phasetwo.io';
 
     beforeEach(() => {
@@ -42,7 +42,7 @@ describe('Magic link continuation approval page', () => {
         cy.intercept('GET', '**/magic-link-continuation/*/*/status').as('status');
     });
 
-    it('opening the link changes nothing; Approve signs the waiting tab in', () => {
+    it('the link shows a code and changes nothing; typing it signs the waiting tab in', () => {
         // Cloudflare adds these in front of Keycloak; the page shows them as the location
         cy.intercept('POST', '**/login-actions/authenticate*', (req) => {
             req.headers['cf-ipcountry'] = 'IN';
@@ -50,32 +50,41 @@ describe('Magic link continuation approval page', () => {
         });
         startLogin(email);
         cy.wait('@status').then(({request}) => {
-            openApprovalPage(email).then(({doc, action, key}) => {
+            openCodePage(email).then(({doc, code, link}) => {
                 expect(doc.querySelector('#mla-location').textContent).to.equal('Mumbai, India');
                 expect(doc.querySelector('#mla-ip').textContent.trim()).to.not.be.empty;
                 expect(doc.querySelector('#mla-app').textContent.trim()).to.not.be.empty;
                 expect(doc.querySelector('#mla-time')).to.not.equal(null);
-                // A scanner opening the link must not approve the login
+                // A scanner opening the link must not sign anyone in
                 cy.request(request.url).its('body.state').should('equal', 'pending');
+                // Opening the link again shows the same code
+                cy.request(link).its('body').should('contain', code);
 
-                decide(action, key, 'approve').its('body')
-                    .should('contain', 'Authentication session confirmed');
+                cy.get('#mlc-code').type(code);
+                cy.get('#mlc-code-submit').click();
             });
         });
         cy.contains('Personal', {timeout: 15000});
     });
 
-    it('Decline stops the waiting tab, and the page cannot be used again', () => {
+    it('rejects a wrong code, and starts over after five', () => {
         startLogin(email);
-        openApprovalPage(email).then(({doc, action, key}) => {
+        openCodePage(email).then(({doc, code, link}) => {
             // No Cloudflare headers, so no location line
             expect(doc.querySelector('#mla-location')).to.equal(null);
+            const wrong = ((Number(code) + 1) % 1000000).toString().padStart(6, '0');
 
-            decide(action, key, 'decline').its('body').should('contain', 'Nobody was signed in');
-            cy.get('#mlc-status', {timeout: 10000}).should('contain.text', 'declined');
-
-            decide(action, key, 'approve').its('body')
-                .should('contain', 'Authentication session expired');
+            for (let i = 1; i < 5; i++) {
+                cy.get('#mlc-code').type(wrong);
+                cy.get('#mlc-code-submit').click();
+                cy.get('#mlc-code-error').should('contain.text', 'incorrect');
+            }
+            cy.get('#mlc-code').type(wrong);
+            cy.get('#mlc-code-submit').click();
+            cy.contains('Too many incorrect codes');
+            cy.get('#username').should('exist');
+            // The old code is gone with the login it belonged to
+            cy.request(link).its('body').should('contain', 'Authentication session expired');
         });
         cy.url().should('not.contain', '/account');
     });
@@ -88,23 +97,17 @@ function startLogin(email: string) {
     cy.get('#mlc-status').should('contain.text', 'Waiting for confirmation');
 }
 
-function openApprovalPage(email: string) {
+function openCodePage(email: string) {
     return waitForMail(email, 'Log in to Test Realm Display Name', 'continuation email')
-        .then((mail) => cy.request(extractLoginLink(mail.Content.Body)))
-        .then(({body}) => {
-            const doc = new DOMParser().parseFromString(body, 'text/html');
-            const form = doc.querySelector<HTMLFormElement>('#mla-form');
-            expect(form, 'approval form').to.not.equal(null);
-            return {
-                doc,
-                action: form.getAttribute('action'),
-                key: doc.querySelector<HTMLInputElement>('input[name="key"]').value,
-            };
+        .then((mail) => {
+            const link = extractLoginLink(mail.Content.Body);
+            return cy.request(link).then(({body}) => {
+                const doc = new DOMParser().parseFromString(body, 'text/html');
+                const code = doc.querySelector('#mla-code')?.textContent.trim();
+                expect(code, 'sign-in code').to.match(/^[0-9]{6}$/);
+                return {doc, code, link};
+            });
         });
-}
-
-function decide(action: string, key: string, decision: string) {
-    return cy.request({method: 'POST', url: action, form: true, body: {key, decision}});
 }
 
 function checkWaitingPage() {

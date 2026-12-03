@@ -6,14 +6,12 @@ public final class MagicLinkConstants {
   public static final String SESSION_CONFIRMED = "SESSION_CONFIRMED";
 
   public static final String TIMEOUT = "TIMEOUT";
-  public static final String AUTH_SESSION_ID = "AUTH_SESSION_ID";
 
   // Magic Link Continuation state management
   public static final String MLC_STATE = "MLC_STATE";
   public static final String STATE_PENDING = "pending";
   public static final String STATE_CONFIRMED = "confirmed";
   public static final String STATE_EXPIRED = "expired";
-  public static final String STATE_DECLINED = "declined";
   public static final String AUTH_SESSION_EXP = "auth_session_exp";
 
   // Heartbeat: the polling (original) tab stamps this note on each poll so the link handler can
@@ -23,9 +21,12 @@ public final class MagicLinkConstants {
   // runs every ~2.5s, so 15s tolerates network jitter / retry backoff without false positives.
   public static final int MLC_LIVENESS_THRESHOLD_SECONDS = 15;
 
-  // Approval page: the link only shows the page; Approve/Decline must post back this key.
-  public static final String MLC_APPROVAL_KEY = "MLC_APPROVAL_KEY";
-  // Details of the request that asked for the link, shown on the approval page.
+  // Sign-in code: shown on the page the link opens, typed on the waiting page to finish the login.
+  public static final String MLC_CODE = "MLC_CODE";
+  public static final String MLC_CODE_ATTEMPTS = "MLC_CODE_ATTEMPTS";
+  // Wrong codes allowed before the login is reset and the user has to start again.
+  public static final int MLC_CODE_MAX_ATTEMPTS = 5;
+  // Details of the request that asked for the link, shown on the page the link opens.
   public static final String MLC_REQUEST_IP = "MLC_REQUEST_IP";
   public static final String MLC_REQUEST_BROWSER = "MLC_REQUEST_BROWSER";
   public static final String MLC_REQUEST_OS = "MLC_REQUEST_OS";

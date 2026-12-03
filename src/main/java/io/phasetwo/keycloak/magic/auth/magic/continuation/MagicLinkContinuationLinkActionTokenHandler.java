@@ -5,7 +5,6 @@ import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_LIVENE
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_STATE;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.STATE_PENDING;
 
-import jakarta.ws.rs.core.Cookie;
 import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import lombok.extern.jbosslog.JBossLog;
@@ -19,12 +18,10 @@ import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.UserModel;
 import org.keycloak.services.managers.AuthenticationManager;
-import org.keycloak.services.managers.AuthenticationSessionManager;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.sessions.AuthenticationSessionProvider;
 import org.keycloak.sessions.RootAuthenticationSessionModel;
-import org.keycloak.sessions.StickySessionEncoderProvider;
 
 /** Handles the magic link continuation action token */
 @JBossLog
@@ -72,25 +69,23 @@ public class MagicLinkContinuationLinkActionTokenHandler
               .createForm("email-confirmation-error.ftl");
         }
         if (!STATE_PENDING.equals(authenticationFlowSession.getAuthNote(MLC_STATE))) {
-          // Already approved, declined or expired: the link has nothing left to decide.
+          // Already signed in or expired: there is no login left to finish.
           tokenContext.getEvent().error("magic_link_continuation_not_pending");
           return loginFormsProvider
               .setActionUri(URI.create("#"))
               .createForm("email-confirmation-error.ftl");
         }
-        // Opening the link only shows the approval page. Email link scanners open links too, so
-        // confirming here would let them approve logins; Approve/Decline post back to
-        // MagicLinkContinuationStatusProvider#decision with this key.
-        String key = MagicLinkContinuationApproval.approvalKey(authenticationFlowSession);
-        log.debugf(
-            "[MLC] Magic link opened, showing approval page for tabId: %s", token.getTabId());
+        // Opening the link only shows the sign-in code. Email link scanners open links too, so
+        // confirming here would let them sign users in; the login finishes when the code is typed
+        // on the waiting page (MagicLinkContinuationAuthenticator#action).
+        String code = MagicLinkContinuationApproval.code(authenticationFlowSession);
+        log.debugf("[MLC] Magic link opened, showing sign-in code for tabId: %s", token.getTabId());
         tokenContext.getEvent().success();
         return loginFormsProvider
             .setActionUri(URI.create("#"))
             .setAttribute(
                 "approval",
-                MagicLinkContinuationApproval.pageAttributes(
-                    session, authenticationFlowSession, key))
+                MagicLinkContinuationApproval.pageAttributes(authenticationFlowSession, code))
             .createForm("email-approval.ftl");
       }
     }
@@ -141,7 +136,7 @@ public class MagicLinkContinuationLinkActionTokenHandler
    * instead we rely on the fact that polling stops when the tab is gone, leaving the heartbeat
    * stale. This lets us show "no longer valid" rather than confirming a login nothing will finish.
    */
-  static boolean originalTabActive(AuthenticationSessionModel authSession) {
+  private static boolean originalTabActive(AuthenticationSessionModel authSession) {
     String lastPolled = authSession.getAuthNote(MLC_LAST_POLLED);
     if (lastPolled == null) {
       return false;
@@ -152,25 +147,5 @@ public class MagicLinkContinuationLinkActionTokenHandler
     } catch (NumberFormatException e) {
       return false;
     }
-  }
-
-  /**
-   * The AUTH_SESSION_ID cookie does not carry the raw authentication session id. Keycloak signs the
-   * id, base64-encodes it, and may append a sticky-session route. Decode the cookie the same way
-   * Keycloak does before comparing it with the id carried by the token.
-   */
-  static boolean isSameBrowser(KeycloakSession session, Cookie cookie, String tokenSessionId) {
-    if (cookie == null || tokenSessionId == null) {
-      return false;
-    }
-    String encodedSessionId =
-        session
-            .getProvider(StickySessionEncoderProvider.class)
-            .decodeSessionIdAndRoute(cookie.getValue())
-            .sessionId();
-    String cookieSessionId =
-        new AuthenticationSessionManager(session)
-            .decodeBase64AndValidateSignature(encodedSessionId);
-    return tokenSessionId.equals(cookieSessionId);
   }
 }

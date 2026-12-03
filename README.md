@@ -196,9 +196,9 @@ When the period is exceeded the authentication flow will reset.
 
 ![Magic Link continuation expired](docs/assets/magic-link-continuation-expiration.png)
 
-### Approval page
+### Sign-in code
 
-Opening the emailed link does not sign anyone in. It opens an approval page (`email-approval.ftl`) showing who asked to sign in, with **Approve** and **Decline** buttons:
+Opening the emailed link does not sign anyone in. It opens a page (`email-approval.ftl`) showing who asked to sign in and a 6-digit sign-in code. The user types the code on the waiting page, in the tab where the login started, to finish signing in. The page shows:
 
 - the application (client name, or client id when it has no name);
 - browser and operating system, parsed from the `User-Agent` of the request that asked for the link;
@@ -208,9 +208,9 @@ Opening the emailed link does not sign anyone in. It opens an approval page (`em
 
 Browser, operating system and location describe the browser that asked for the link, so an attacker can fake the browser details; IP and location are only trustworthy when Keycloak can be reached only through Cloudflare.
 
-Approve and Decline post to `realms/{realm}/magic-link-continuation/{sessionId}/{tabId}/decision` with a single-use key stored when the page was shown. A decision is accepted once, only while the login is still pending and its original tab still open. Approve continues the login in the waiting tab and shows `email-confirmation.ftl`, as clicking the link used to. Decline stops the login: the waiting tab shows "This sign-in request was declined", and a `LOGIN_ERROR` event with error `magic_link_declined` is recorded.
+The code is created the first time the link is opened and stays the same if it is opened again; a new login gets a new code. The link page is shown only while the login is pending and its waiting tab is still open. Five wrong codes end the login: the user is sent back to the email form and has to start again.
 
-Opening the link changes nothing, so email link scanners (Microsoft Defender Safe Links, Mimecast, Proofpoint), which open every link in an incoming email, can no longer approve a login. Opening the link still marks the user's email as verified, as before. A custom theme that overrides the continuation templates needs an `email-approval.ftl`, and its waiting page needs to handle the `declined` polling state.
+Opening the link changes nothing, so email link scanners (Microsoft Defender Safe Links, Mimecast, Proofpoint), which open every link in an incoming email, can no longer sign anyone in. Opening the link still marks the user's email as verified, as before. A custom theme that overrides the continuation templates needs an `email-approval.ftl` that shows `approval.code`, and its waiting page needs a form posting the code in a `code` field to `url.loginAction`.
 
 ### Customization
 

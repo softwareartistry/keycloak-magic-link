@@ -1,6 +1,6 @@
 package io.phasetwo.keycloak.magic.auth.magic.continuation;
 
-import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_APPROVAL_KEY;
+import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_CODE;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_REQUESTED_AT;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_REQUEST_BROWSER;
 import static io.phasetwo.keycloak.magic.auth.util.MagicLinkConstants.MLC_REQUEST_IP;
@@ -27,21 +27,18 @@ import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.utils.StringUtil;
 
 /**
- * The approval page opened by the continuation link. Opening the link only shows who asked to sign
- * in; the login is confirmed or declined by a POST from that page. Email link scanners open links
- * but don't submit forms, so they can no longer approve a login.
+ * The page opened by the continuation link. It shows who asked to sign in and a 6-digit code; the
+ * login finishes only when that code is typed on the waiting page. Email link scanners open links
+ * but don't type codes, so they can no longer sign anyone in.
  */
 final class MagicLinkContinuationApproval {
-
-  static final String DECISION_APPROVE = "approve";
-  static final String DECISION_DECLINE = "decline";
 
   private static final DateTimeFormatter UTC_TIME =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm 'UTC'").withZone(ZoneOffset.UTC);
 
   private MagicLinkContinuationApproval() {}
 
-  /** Records the details of the request asking for the link, for the approval page. */
+  /** Records the details of the request asking for the link, for the page the link opens. */
   static void captureRequest(KeycloakSession session, AuthenticationSessionModel authSession) {
     DeviceRepresentation device =
         session.getProvider(DeviceRepresentationProvider.class).deviceRepresentation();
@@ -56,38 +53,23 @@ final class MagicLinkContinuationApproval {
   }
 
   /**
-   * The key the approval page must post back. Reused while the page is pending, so opening the link
-   * twice (or a scanner opening it first) doesn't invalidate the page the user is looking at.
+   * The sign-in code for this login, created the first time the link is opened. Reused after that,
+   * so opening the link twice (or a scanner opening it first) shows the same code.
    */
-  static String approvalKey(AuthenticationSessionModel authSession) {
-    String key = authSession.getAuthNote(MLC_APPROVAL_KEY);
-    if (key == null) {
-      key = SecretGenerator.getInstance().randomString();
-      authSession.setAuthNote(MLC_APPROVAL_KEY, key);
+  static String code(AuthenticationSessionModel authSession) {
+    String code = authSession.getAuthNote(MLC_CODE);
+    if (code == null) {
+      code = SecretGenerator.getInstance().randomString(6, SecretGenerator.DIGITS);
+      authSession.setAuthNote(MLC_CODE, code);
     }
-    return key;
+    return code;
   }
 
   /** Template attributes for {@code email-approval.ftl}. Missing details are left out. */
-  static Map<String, Object> pageAttributes(
-      KeycloakSession session, AuthenticationSessionModel authSession, String key) {
-    String actionUrl =
-        session
-            .getContext()
-            .getUri()
-            .getBaseUriBuilder()
-            .path("realms")
-            .path(session.getContext().getRealm().getName())
-            .path(MagicLinkContinuationStatusProviderFactory.ID)
-            .path(authSession.getParentSession().getId())
-            .path(authSession.getTabId())
-            .path("decision")
-            .build()
-            .toString();
+  static Map<String, Object> pageAttributes(AuthenticationSessionModel authSession, String code) {
     ClientModel client = authSession.getClient();
     Map<String, Object> page = new HashMap<>();
-    page.put("actionUrl", actionUrl);
-    page.put("key", key);
+    page.put("code", code);
     page.put("app", StringUtil.isBlank(client.getName()) ? client.getClientId() : client.getName());
     putIfPresent(page, "ip", authSession.getAuthNote(MLC_REQUEST_IP));
     putIfPresent(page, "browser", authSession.getAuthNote(MLC_REQUEST_BROWSER));
